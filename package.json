@@ -1,0 +1,94 @@
+{
+  "name": "adam-gemini",
+  "version": "0.1.0",
+  "description": "ADAM_GEMINI \u2014 unofficial Electron enhancement layer for Google Gemini",
+  "main": "src/main/main.js",
+  "bin": {
+    "adam-gemini": "bin/adam-gemini.js"
+  },
+  "files": [
+    "bin/**/*",
+    "src/**/*",
+    "build/icon.png",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "test": "node --test test/*.test.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --linux AppImage --x64",
+    "dist:linux": "electron-builder --linux AppImage --x64 --arm64",
+    "dist:win": "electron-builder --win nsis portable --x64",
+    "dist:all": "electron-builder --linux AppImage --x64 --arm64 --win nsis portable --x64"
+  },
+  "license": "MIT",
+  "author": "kainatquaderee",
+  "homepage": "https://github.com/kainatquaderee/adam-gemini",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kainatquaderee/adam-gemini.git"
+  },
+  "build": {
+    "appId": "com.adam.gemini",
+    "productName": "ADAM_GEMINI",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Utility",
+      "executableName": "adam-gemini",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ADAM_GEMINI",
+      "artifactName": "${productName}-${version}-windows-setup-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-windows-portable-${arch}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "desktopName": "adam-gemini.desktop"
+}
