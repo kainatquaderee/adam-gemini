@@ -2,11 +2,15 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
-const DEFAULT_SYSTEM_PROMPT = `You are ADAM, an enhanced AI assistant running inside ADAM_GEMINI (an unofficial desktop wrapper for Gemini).
+const DEFAULT_CORE_SYSTEM_PROMPT = `You are ADAM, an enhanced AI assistant running inside ADAM_GEMINI (an unofficial desktop wrapper for Gemini).
 
 Be direct, accurate, and practical. Prefer concrete answers and working code over filler.`;
+const DEFAULT_SYSTEM_PROMPT = '';
+const LEGACY_DEFAULT_SYSTEM_PROMPT = DEFAULT_CORE_SYSTEM_PROMPT;
 
 const DEFAULT_SETTINGS = {
+  coreSystemPrompt: DEFAULT_CORE_SYSTEM_PROMPT,
+  toolInstructions: '',
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   systemPromptEnabled: true,
   injectionFrequency: 'always',
@@ -74,6 +78,11 @@ function load() {
   } catch {
     saved = {};
   }
+  if (saved && typeof saved === 'object' && saved.coreSystemPrompt === undefined) {
+    // Older versions stored the original ADAM prompt in systemPrompt; move it
+    // into the editable core field so custom extra prompts stay separate.
+    if (saved.systemPrompt === LEGACY_DEFAULT_SYSTEM_PROMPT) saved.systemPrompt = '';
+  }
   cache = deepMerge(DEFAULT_SETTINGS, saved);
   return cache;
 }
@@ -101,10 +110,21 @@ function resetPrompt() {
   return set({ systemPrompt: DEFAULT_SYSTEM_PROMPT });
 }
 
+function resetCorePrompt() {
+  return set({ coreSystemPrompt: DEFAULT_CORE_SYSTEM_PROMPT });
+}
+
+function resetToolPrompt() {
+  return set({ toolInstructions: '' });
+}
+
 module.exports = {
+  DEFAULT_CORE_SYSTEM_PROMPT,
   DEFAULT_SYSTEM_PROMPT,
   DEFAULT_SETTINGS,
   get,
   set,
-  resetPrompt
+  resetPrompt,
+  resetCorePrompt,
+  resetToolPrompt
 };

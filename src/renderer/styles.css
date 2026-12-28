@@ -256,3 +256,24 @@ html.adam-wide .chat-window,
 html.adam-wide .conversation-container {
   max-width: min(1040px, 100%) !important;
 }
+
+/* ---------- bottom input bar auto-hide / reveal ---------- */
+html.adam-auto-hide-bottom input-area-v2 {
+  transition: opacity .22s ease, transform .22s ease;
+  opacity: 0;
+  transform: translateY(26px);
+  pointer-events: none;
+}
+html.adam-auto-hide-bottom.adam-bottom-revealed input-area-v2,
+html.adam-auto-hide-bottom input-area-v2:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+/* Keep the last message and its action buttons clear of the bottom input bar */
+html.adam-auto-hide-bottom infinite-scroller.chat-history,
+html.adam-auto-hide-bottom .chat-history {
+  padding-bottom: var(--adam-bottom-pad, calc(64px + 56px)) !important;
+  scroll-padding-bottom: var(--adam-bottom-pad, calc(64px + 56px));
+}

@@ -1,15 +1,18 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const store = require('./store');
 const workspace = require('./workspace');
 const memory = require('./memory');
 const geminiPayload = require('./gemini-payload');
+const { generateGeminiImage } = require('./gemini-image');
 
 let mainWindow = null;
 let payloadFetchEnabled = false;
 let promptTurnCounter = 0;
 const payloadDebug = [];
+const injectedConversations = new Set();
+let activeConversationKey = '';
 
 function appendPayloadLog(entry) {
   try {
@@ -56,6 +59,20 @@ function stripHtmlToText(html) {
 }
 
 function registerIpc() {
+  ipcMain.handle('conversation:active', (_event, payload) => {
+    const key = payload && payload.key ? String(payload.key) : '';
+    if (key) activeConversationKey = key;
+    return { ok: true };
+  });
+
+  ipcMain.handle('conversation:alias', (_event, payload) => {
+    const from = payload && payload.from ? String(payload.from) : '';
+    const to = payload && payload.to ? String(payload.to) : '';
+    if (from && to && injectedConversations.has(from)) injectedConversations.add(to);
+    if (to) activeConversationKey = to;
+    return { ok: true };
+  });
+
   ipcMain.handle('settings:get', () => store.get());
 
   ipcMain.handle('settings:set', (_event, patch) => {
@@ -72,6 +89,12 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:resetPrompt', () => store.resetPrompt());
+
+  ipcMain.handle('settings:resetCorePrompt', () => store.resetCorePrompt());
+
+  ipcMain.handle('settings:resetToolPrompt', () => store.resetToolPrompt());
+
+  ipcMain.handle('settings:getToolDocsDefault', () => geminiPayload.buildToolDocs(store.get()));
 
   ipcMain.handle('workspace:choose', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
@@ -123,6 +146,85 @@ function registerIpc() {
     withWorkspace((root, settings) => {
       if (settings.planMode) throw new Error('Plan mode is read-only.');
       return workspace.editFile(root, rel, edit);
+    })
+  );
+
+  ipcMain.handle('workspace:generate_image', (_e, { path: rel, prompt } = {}) =>
+    withWorkspace(async (root, settings) => {
+      if (settings.planMode) throw new Error('Plan mode is read-only.');
+      if (!root) throw new Error('No workspace folder selected.');
+      const text = String(prompt || '').trim();
+      if (!text) throw new Error('generate_image requires a prompt.');
+      const base = path.resolve(root);
+      let targetRel = String(rel || '').trim() || 'generated-images/';
+      const dirHint = targetRel.endsWith('/') || targetRel.endsWith(path.sep);
+      let targetAbs = workspace.resolveInside(base, targetRel || '.');
+      let isDir = dirHint;
+      if (!isDir) {
+        try {
+          if (fs.statSync(targetAbs).isDirectory()) isDir = true;
+        } catch {}
+      }
+      let outAbs;
+      if (isDir) {
+        outAbs = path.join(targetAbs, `adam-image-${Date.now()}.jpg`);
+      } else {
+        outAbs = targetAbs;
+        if (!path.extname(outAbs)) outAbs += '.jpg';
+      }
+      const relOut = path.relative(base, outAbs);
+      workspace.resolveInside(base, relOut);
+      fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+      const info = await generateGeminiImage({ outPath: outAbs, prompt: text });
+      return `Generated image with Gemini and saved to ${relOut} (${info.width}x${info.height}, ${Math.round(info.bytes / 1024)} KB).`;
+    })
+  );
+
+  ipcMain.handle('workspace:save_image', (_e, { path: rel, dataUrl, sourceUrl } = {}) =>
+    withWorkspace(async (root, settings) => {
+      if (settings.planMode) throw new Error('Plan mode is read-only.');
+      if (!root) throw new Error('No workspace folder selected.');
+      let buf;
+      let mime = 'image/jpeg';
+      if (dataUrl) {
+        const match = /^data:([^;,]+)?(;base64)?,([\s\S]*)$/.exec(String(dataUrl));
+        if (!match) throw new Error('save_image requires a data URL.');
+        mime = (match[1] || 'image/jpeg').toLowerCase();
+        buf = match[2] ? Buffer.from(match[3], 'base64') : Buffer.from(decodeURIComponent(match[3]), 'binary');
+      } else if (sourceUrl) {
+        const resp = await net.fetch(String(sourceUrl), { credentials: 'include' });
+        if (!resp.ok) throw new Error(`Could not download image (HTTP ${resp.status}).`);
+        buf = Buffer.from(await resp.arrayBuffer());
+        mime = String(resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+      } else {
+        throw new Error('No image data or source URL provided.');
+      }
+      if (!buf || !buf.length) throw new Error('Image data is empty.');
+      if (buf.length > 50 * 1024 * 1024) throw new Error('Image is too large to save.');
+      const extByMime = { 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/jpeg': '.jpg', 'image/jpg': '.jpg' };
+      const ext = extByMime[mime] || '.jpg';
+      const base = path.resolve(root);
+      const targetRel = String(rel || '').trim() || 'generated-images/';
+      const dirHint = targetRel.endsWith('/') || targetRel.endsWith(path.sep);
+      const targetAbs = workspace.resolveInside(base, targetRel || '.');
+      let isDir = dirHint;
+      if (!isDir) {
+        try {
+          if (fs.statSync(targetAbs).isDirectory()) isDir = true;
+        } catch {}
+      }
+      let outAbs;
+      if (isDir) {
+        outAbs = path.join(targetAbs, `gemini-image-${Date.now()}${ext}`);
+      } else {
+        outAbs = targetAbs;
+        if (!path.extname(outAbs)) outAbs += ext;
+      }
+      const relOut = path.relative(base, outAbs);
+      workspace.resolveInside(base, relOut);
+      fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+      fs.writeFileSync(outAbs, buf);
+      return `Saved existing chat image to ${relOut} (${Math.round(buf.length / 1024)} KB, ${mime}).`;
     })
   );
 
@@ -222,6 +324,12 @@ function cleanUserAgent() {
 
 async function injectRenderer(win) {
   try {
+    let host = '';
+    try {
+      host = new URL(win.webContents.getURL()).hostname;
+    } catch {}
+    const isGemini = host === 'gemini.google.com' || host.endsWith('.gemini.google.com') || host === 'share.gemini.google';
+    if (!isGemini) return;
     const css = fs.readFileSync(path.join(__dirname, '../renderer/styles.css'), 'utf8');
     const script = fs.readFileSync(path.join(__dirname, '../renderer/injected.js'), 'utf8');
     await win.webContents.executeJavaScript(`window.__ADAM_BASE_CSS = ${JSON.stringify(css)};`);
@@ -253,7 +361,8 @@ function attachPayloadInterceptor(win) {
     .sendCommand('Fetch.enable', {
       patterns: [
         { urlPattern: '*StreamGenerate*', requestStage: 'Request' },
-        { urlPattern: '*processSession*', requestStage: 'Request' }
+        { urlPattern: '*processSession*', requestStage: 'Request' },
+        { urlPattern: '*executeGraphqlStream*', requestStage: 'Request' }
       ]
     })
     .then(() => {
@@ -278,12 +387,35 @@ function attachPayloadInterceptor(win) {
       const original = typeof request.postData === 'string' ? request.postData : '';
       let result;
       if (url.includes('processSession') && request.method === 'POST') {
-        result = geminiPayload.mutateProcessSessionBody(original, store.get(), memory.getEntries(), promptTurnCounter);
+        result = geminiPayload.mutateProcessSessionBody(
+          original,
+          store.get(),
+          memory.getEntries(),
+          promptTurnCounter,
+          activeConversationKey,
+          injectedConversations
+        );
         if (!result.promptFound) {
           await continueOriginal(requestId);
           return;
         }
         promptTurnCounter++;
+        if (result.changed && activeConversationKey) injectedConversations.add(activeConversationKey);
+      } else if (url.includes('executeGraphqlStream') && request.method === 'POST') {
+        result = geminiPayload.mutateExecuteGraphqlStreamBody(
+          original,
+          store.get(),
+          memory.getEntries(),
+          promptTurnCounter,
+          activeConversationKey,
+          injectedConversations
+        );
+        if (!result.promptFound) {
+          await continueOriginal(requestId);
+          return;
+        }
+        promptTurnCounter++;
+        if (result.changed && activeConversationKey) injectedConversations.add(activeConversationKey);
       } else if (url.includes('StreamGenerate')) {
         result = geminiPayload.mutateGeminiBody(original, store.get(), memory.getEntries());
       } else {

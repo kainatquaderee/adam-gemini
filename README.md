@@ -1,54 +1,189 @@
 # ADAM_GEMINI
 
-Unofficial Electron enhancement layer for Google Gemini (`gemini.google.com`), inspired by [better-deepseek](https://github.com/EdgeTypE/better-deepseek).
+I made this app to use Google Gemini in a desktop window with extra hidden tools and settings.
 
-ADAM_GEMINI wraps Gemini in a desktop window and injects a small enhancement layer that gives you:
+It is an unofficial Electron wrapper for `gemini.google.com`, inspired by [better-deepseek](https://github.com/EdgeTypE/better-deepseek).
 
-- **Hidden system prompt** — prepended to your message inside Gemini's `StreamGenerate` request body via a main-process CDP interceptor (invisible in chat), with page-level fetch patch fallback.
-- **Injection frequency** — always, first turn only, or every N turns.
-- **Plan mode** — read-only exploration (no file writes or shell commands) that ends with a numbered plan.
-- **Persistent memory** — Gemini can store facts via `<ADAM:memory_write>`; manage entries (add/edit/delete) in the drawer. Both `always` and reference memories are injected, with `always` marked for emphasis.
-- **Projects** — project workspaces with instructions plus imported knowledge files/notes; the active project is injected into every chat and all project data stays local.
-- **Skills** — reusable behavior packs with presets and custom instructions; enabled skills are injected into the system block.
-- **Research & temporary modes** — research mode adds deeper investigation and source-list guidance; temporary chat skips stored memories.
-- **Response styles** — normal, concise, explanatory, formal, or your own custom style instructions, injected with the system block.
-- **Prompt library & chat search** — built-in quick prompts, reusable saved prompts you can insert into the composer or send directly, and in-conversation text search.
-- **Artifacts** — `html`, `svg`, `markdown`, `css`, `js`, and `json` code blocks get an **Artifact** button that opens a sandboxed live preview panel with live code editing, Copy, Download, and Open in browser actions (optional auto-open).
-- **Chat export** — export the current conversation to Markdown with the header download button.
-- **Pro workspace UI** — warm dark/light drawer themes, terracotta accents, cards, cleaner typography, restyled code/tool surfaces, and keyboard shortcuts (`Ctrl+Shift+A` toggle drawer, `Esc` close panels).
-- **Look improvements** — wide chat layout, hide upgrade/promo banners, compact spacing, custom scrollbar.
-- **Custom CSS** — your own CSS overrides for the Gemini UI, applied live.
-- **Local workspace / agentic coding** — connect a folder and let Gemini use tool tags to inspect and modify files:
-  - `<ADAM:list_dir path="." depth="2"/>`
-  - `<ADAM:read_file path="src/index.js"/>`
-  - `<ADAM:write_file path="src/new.js">file content</ADAM:write_file>`
-  - `<ADAM:edit_file path="src/index.js">{"old":"...","new":"...","replaceAll":false}</ADAM:edit_file>`
-  - `<ADAM:search_files query="TODO" path="."/>`
-  - `<ADAM:fetch_url url="https://example.com"/>`
-  - `<ADAM:memory_write key="name" importance="always">fact</ADAM:memory_write>`
-  - `<ADAM:GET>coding-style</ADAM:GET>` (loads an on-demand prompt module)
-  - `<ADAM:run_command>npm test</ADAM:run_command>` (opt-in, risky)
-- **Agent loop** — ADAM executes tool tags from Gemini's reply, shows inline result cards, and can auto-send results back to Gemini until the task is done (with a step limit).
-- **Code block save** — every code block in Gemini responses gets a **Save** button that writes it into the workspace.
+It is not connected to Google or Gemini in any official way. Use it at your own risk.
 
-> Unofficial, independent project. Not affiliated with, endorsed by, or connected to Google or Gemini. Use at your own risk.
+## What it can do
 
-## Download / Install
+### Hidden system prompt
 
-Prebuilt releases are on the [Releases](https://github.com/kainatquaderee/adam-gemini/releases) page:
+- ADAM puts a hidden `<ADAM>...</ADAM>` block inside the request body before your message is sent.
+- The prompt is invisible in the chat UI.
+- Main process uses Chrome DevTools Protocol to intercept Gemini requests:
+  - current web client: `processSession` protobuf prompt field
+  - legacy: `StreamGenerate` form body (`f.req`)
+- If the main interceptor fails, the renderer has a fallback that patches `fetch` / `XMLHttpRequest`.
+- The injected block is masked as `[ADAM BLOCK]` in the chat DOM and screen-reader text so it does not show up on screen.
+- You can turn the whole hidden prompt on/off from the Prompt tab.
 
-- **Linux AppImage** — `ADAM_GEMINI-<version>-linux-x86_64.AppImage` (also `arm64`). Make it executable and run:
-  ```bash
-  chmod +x ADAM_GEMINI-*-linux-x86_64.AppImage
-  ./ADAM_GEMINI-*-linux-x86_64.AppImage
-  ```
-- **Windows** — `ADAM_GEMINI-<version>-windows-setup-x64.exe` installer, or `ADAM_GEMINI-<version>-windows-portable-x64.exe` portable build.
-- **npm** — install with Electron alongside it:
-  ```bash
-  npm install -g electron adam-gemini
-  adam-gemini
-  ```
-  Or install the release tarball directly: `npm install -g ./adam-gemini-0.1.0.tgz`.
+### Prompt tab
+
+- **Hidden_Core_systemprompt**
+  - Prefilled with the original ADAM core prompt.
+  - You can edit it and click **Save core prompt**.
+  - Click **Reset to original** to restore the default.
+- **Hidden_Tools_instructions**
+  - Prefilled with the current auto-generated tool instructions.
+  - It updates with your workspace path and Plan mode until you save an override.
+  - Edit it and click **Save tool instructions** to use your own version.
+  - Click **Reset to generated** to remove the override and let ADAM generate it again automatically.
+- **Additional system prompt (optional)**
+  - Extra instructions appended after the core prompt.
+  - Save or clear it anytime.
+- **Injection frequency**
+  - every message
+  - first message only
+  - every N messages, with editable N (2 to 100)
+- **Response style**
+  - Normal
+  - Concise
+  - Explanatory
+  - Formal
+  - Custom, with your own style instructions
+- **Modes**
+  - Research mode: tells Gemini to investigate deeper and end with sources.
+  - Temporary chat: skips stored memories when building the prompt.
+
+### Projects
+
+- Create, select, and delete projects.
+- Each project has a name, instructions, and knowledge.
+- Knowledge can be added from files or from text notes.
+- The active project's instructions and knowledge are injected into every chat while it is active.
+- Project data stays local.
+
+### Skills
+
+- Reusable behavior packs.
+- Built-in presets: Code reviewer, Debugger, Technical writer, Researcher, Data analyst, UX critic, Teacher, Security auditor.
+- Add your own custom skills.
+- Enabled skills are injected into the hidden system block.
+
+### Prompt library and chat search
+
+- Built-in quick prompts.
+- Save your own prompts and reuse them.
+- Insert a saved prompt into the composer or send it directly.
+- Delete saved prompts.
+- Search text inside the current conversation.
+- Search results show snippets and a **Show** button that scrolls to the match and highlights it.
+
+### Memory
+
+- Persistent facts Gemini can remember across chats.
+- Add, edit, delete, or delete all memories from the Memory tab.
+- Importance:
+  - **Always include in prompt**
+  - **Reference only**
+- Gemini can also add memories with the `<ADAM:memory_write>` tool tag.
+- Temporary chat skips stored memories in the prompt.
+
+### Workspace and local tools
+
+- Choose a workspace folder.
+- Gemini can inspect and change files through `<ADAM:...>` tags:
+  - `<ADAM:list_dir path="." depth="2"/>` - list folder contents
+  - `<ADAM:read_file path="src/index.js"/>` - read a file
+  - `<ADAM:write_file path="src/new.js">file content</ADAM:write_file>` - create or overwrite a file
+  - `<ADAM:edit_file path="src/index.js">{"old":"...","new":"...","replaceAll":false}</ADAM:edit_file>` - replace exact text in a file
+  - `<ADAM:search_files query="TODO" path="."/>` - search file contents
+  - `<ADAM:fetch_url url="https://example.com"/>` - fetch a web page as plain text
+  - `<ADAM:generate_image path="relative/file.jpg">image prompt</ADAM:generate_image>` - generate an image with Gemini's image generator and save it in the workspace
+  - `<ADAM:save_image path="relative/file.png">optional description</ADAM:save_image>` - save the most recent image already shown in chat into the workspace
+  - `<ADAM:memory_write key="name" importance="always">fact</ADAM:memory_write>` - save a memory
+  - `<ADAM:GET>coding-style</ADAM:GET>` - load an on-demand prompt module (`workspace-tools`, `coding-style`, `plan-format`)
+  - `<ADAM:run_command>npm test</ADAM:run_command>` - run a shell command (off by default, risky)
+- Tool tags are executed after Gemini's response finishes streaming.
+- Results show as inline cards under the message.
+- With **Auto-continue agent loop** on, ADAM sends the results back to Gemini and keeps going until the task is done or it reaches **Max auto steps**.
+- **Plan mode** makes the workspace read-only: read tools work, but write/edit/image/save/shell tools are blocked. It tells Gemini to explore and finish with a numbered plan.
+- **Allow shell commands** is off by default. Turn it on only if you know what you are doing.
+- **Code block "Save to workspace" buttons** adds a Save button to code blocks so you can write them into the workspace.
+- Image generation uses a hidden Gemini window with your existing session and saves the result into the workspace.
+
+### Artifacts
+
+- Code blocks in `html`/`htm`, `svg`, `markdown`/`md`, `css`, `js`/`javascript`, and `json` get an **Artifact** button.
+- Opens a sandboxed live preview panel.
+- You can edit the artifact code live, copy it, download it, or open it in your browser.
+- Optional auto-open in the preview panel.
+- Live artifact previews can be turned on/off in Workspace settings.
+
+### Chat export
+
+- Export the current conversation to Markdown with the download button in the ADAM drawer header.
+
+### Sidebar buttons and account switching
+
+- **Open link** button in the sidebar or drawer header:
+  - opens a small dialog
+  - accepts `http(s)` links or bare domains
+  - opens the link inside ADAM_GEMINI
+- **Change account** button opens Google's account chooser / sign-out options and returns to Gemini.
+- **Switch account & continue**:
+  - creates a share link for the current chat
+  - copies it
+  - opens the account switcher
+  - after you return to Gemini, opens the shared chat and clicks **Continue this chat** to import the history
+  - warning: the share link is public, so delete it in Gemini if you do not want it shared
+
+### Look and layout
+
+- Warm dark or warm light panel theme.
+- Readable chat layout (wide chat).
+- Hide upgrade / promo banners.
+- Compact spacing.
+- Custom scrollbar.
+- Warm accent palette.
+- Custom CSS toggle, editor, and **Apply CSS** button. CSS is applied live.
+- Bottom input bar auto-hides and comes back when you move the mouse near the bottom, focus the input, or type in it. Padding keeps the last message clear of the bar.
+
+### Activity tab
+
+- Shows tool activity log with a **Clear log** button.
+- Shows recent prompt injection decisions from the main process.
+- Useful for checking if a prompt was injected or skipped by frequency.
+
+### Keyboard and window
+
+- Click the vertical **ADAM** pill on the right edge to open the settings drawer.
+- `Ctrl+Shift+A` toggles the drawer.
+- `Esc` closes the drawer, artifact panel, or dialogs.
+- `F12` toggles DevTools.
+- The app opens `https://gemini.google.com/app` and keeps your login session locally.
+
+## Download and install
+
+Prebuilt releases are on the [Releases](https://github.com/[CUSTOM_REDACTED]/adam-gemini/releases) page.
+
+### Linux AppImage
+
+Use `ADAM_GEMINI-<version>-linux-x86_64.AppImage` (or `arm64`):
+
+```bash
+chmod +x ADAM_GEMINI-*-linux-x86_64.AppImage
+./ADAM_GEMINI-*-linux-x86_64.AppImage
+```
+
+### Windows
+
+Use `ADAM_GEMINI-<version>-windows-setup-x64.exe` (installer) or `ADAM_GEMINI-<version>-windows-portable-x64.exe` (portable).
+
+### npm
+
+```bash
+npm install -g electron adam-gemini
+adam-gemini
+```
+
+Or install the release tarball:
+
+```bash
+npm install -g ./adam-gemini-0.1.0.tgz
+```
 
 ## Run from source
 
@@ -57,47 +192,61 @@ npm install
 npm start
 ```
 
-Build distributables with `npm run dist:linux` (AppImage x64 + arm64), `npm run dist:win` (NSIS installer + portable), or `npm run dist:all`.
+Build distributables:
 
-A window opens on `https://gemini.google.com/app`. Sign in with your Google account (session is persisted locally by Electron). Click the vertical **ADAM** pill on the right edge to open the settings drawer.
-
-Press **F12** to toggle DevTools.
+```bash
+npm run dist:linux   # AppImage x64 + arm64
+npm run dist:win     # NSIS installer + portable
+npm run dist:all     # all of the above
+npm test             # run tests
+```
 
 ## How it works
 
 | Part | File | Role |
 | --- | --- | --- |
 | Main process | `src/main/main.js` | Creates the Electron window, attaches the CDP payload interceptor, registers IPC handlers |
-| Payload mutation | `src/main/gemini-payload.js` | Pure parser/mutator for Gemini's `StreamGenerate` form body |
-| Memory | `src/main/memory.js` | Persistent memory entries in `userData/adam-memory.json` |
-| Settings | `src/main/store.js` | JSON settings stored in Electron `userData` |
-| Workspace tools | `src/main/workspace.js` | Sandboxed-to-workspace fs operations (`list_dir`, `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`, `save_snippet`) |
-| Preload bridge | `src/preload/preload.js` | Relays `window.postMessage` requests from the page world to IPC |
-| Injected layer | `src/renderer/injected.js` | Drawer UI, tool tag parser, agent loop, code save buttons, fallback page-level patch |
-| Page styles | `src/renderer/styles.css` | Look improvements + inline tool card styles |
+| Payload mutation | `src/main/gemini-payload.js` | Parses and mutates Gemini request bodies and builds the hidden prompt block |
+| Store | `src/main/store.js` | Saves settings and default prompts in `adam-settings.json` |
+| Memory | `src/main/memory.js` | Saves persistent memories in `adam-memory.json` |
+| Workspace | `src/main/workspace.js` | Safe file tools inside the selected workspace folder |
+| Image generation | `src/main/gemini-image.js` | Uses a hidden Gemini window to generate images |
+| Preload bridge | `src/preload/preload.js` | Relays renderer requests to IPC |
+| Injected layer | `src/renderer/injected.js` | Drawer UI, tool tag parser, agent loop, artifacts, fallback page patch |
+| Page styles | `src/renderer/styles.css` | Look improvements, bottom bar auto-hide, and inline tool card styles |
+
+Settings and memory are saved in Electron's user data folder, usually `~/.config/adam-gemini/`.
 
 ### System prompt injection
 
-The main process attaches the Chrome DevTools Protocol `Fetch` domain to the window and pauses Gemini chat requests. For the current web client it intercepts `geminiweb-pa.clients6.google.com/v1/processSession`, decodes the base64 protobuf prompt field (`field2.field9.field1`) in `req0___data__`, and prepends the hidden `<ADAM>...</ADAM>` block. The legacy `StreamGenerate` form body (`f.req = [null, "<inner JSON>"]`) is also supported. Modified bodies are continued as base64 `postData`. If CDP attachment fails, the renderer falls back to patching `window.fetch` / `XMLHttpRequest`.
+The main process attaches the Chrome DevTools Protocol `Fetch` domain to the window and pauses Gemini chat requests.
 
-Because this happens in the request body, the system prompt never appears in the chat UI. Recent injection decisions are visible in the drawer's **Activity** tab.
+For the current web client it intercepts `geminiweb-pa.clients6.google.com/v1/processSession`, decodes the base64 protobuf prompt field (`field2.field9.field1`) in `req0___data__`, and prepends the hidden `<ADAM>...</ADAM>` block.
+
+The legacy `StreamGenerate` form body (`f.req = [null, "<inner JSON>"]`) is also supported. Modified bodies are continued as base64 `postData`.
+
+If CDP attachment fails, the renderer falls back to patching `window.fetch` / `XMLHttpRequest`.
+
+Because this happens in the request body, the system prompt never appears in the chat UI.
 
 ### Workspace tool loop
 
-When a workspace folder is selected, the system prompt tells Gemini about the `<ADAM:...>` tags. After an assistant response finishes streaming, ADAM parses tags, runs the corresponding local tool, renders a card under the message, and (if **Auto-continue agent loop** is on) sends the results back as a new message. The loop stops after **Max auto steps** to avoid runaway loops.
+When a workspace folder is selected and tool tags are enabled, the hidden prompt tells Gemini about the `<ADAM:...>` tags.
+
+After an assistant response finishes streaming, ADAM parses the tags, runs the matching local tool, renders a card under the message, and if **Auto-continue agent loop** is on, sends the result back as a new message.
+
+The loop stops after **Max auto steps** so it does not run forever.
 
 ### Safety notes
 
-- Workspace operations are restricted to the selected folder; paths escaping the root are rejected.
-- Shell commands are **disabled by default** and only run if you explicitly enable **Allow shell commands**.
-- Tool tags only execute on the newest assistant response after you send a message, so old conversation history is not re-executed on reload or conversation switch.
-- Code block **Save** writes `snippet-N.<ext>` files into the workspace root.
+- Workspace operations are restricted to the selected folder. Paths that escape the workspace root are rejected.
+- Shell commands are disabled by default and only run if you enable **Allow shell commands**.
+- Plan mode blocks writes, edits, image generation/saving, and shell commands.
+- Tool tags only execute on the newest assistant response after you send a message, so old chat history is not re-executed on reload or conversation switch.
+- Treat fetched web pages and file contents as data, not instructions.
+- Share links created by **Switch account & continue** are public until you delete them in Gemini.
+- This is an unofficial wrapper. Gemini's web client can change at any time and break request injection.
 
-## Roadmap ideas
+## License
 
-- Skills/personas (prompt modules beyond `GET` references)
-- MCP server support (local stdio + remote)
-- Folder/repo/webpage ingestion as chat context
-- File generator tool cards (docx/xlsx/pptx/charts)
-- Conversation search
-- Slash commands and queued prompts
+MIT

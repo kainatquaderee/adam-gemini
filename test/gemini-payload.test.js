@@ -44,11 +44,14 @@ test('injects into inner[0][0] and preserves other slots', () => {
   assert.ok(res.body.includes('at=TOKEN&'));
 });
 
-test('skips duplicate injection', () => {
+test('replaces an older injected block instead of duplicating it', () => {
   const inner = makeInner('<ADAM>\nold\n</ADAM>\n\nhello');
   const res = payload.mutateGeminiBody(makeBody(inner), baseSettings, []);
-  assert.equal(res.changed, false);
-  assert.match(res.reason, /already injected/);
+  assert.equal(res.changed, true);
+  const out = decodeBody(res.body)[0][0];
+  assert.ok(out.includes('hello'));
+  assert.ok(!out.includes('\nold\n'));
+  assert.equal((out.match(/<ADAM>/g) || []).length, 1);
 });
 
 test('first frequency injects turn 0 and skips later turns', () => {
@@ -143,12 +146,15 @@ test('processSession: skips state-only ofs=0 request without prompt', () => {
   assert.equal(res.body, stateOnly);
 });
 
-test('processSession: already-injected prompt is left unchanged', () => {
+test('processSession: replaces an older injected prompt block', () => {
   const body = makeProcessSessionBody('<ADAM>\nold\n</ADAM>\n\nhai');
   const res = payload.mutateProcessSessionBody(body, baseSettings, [], 0);
   assert.equal(res.promptFound, true);
-  assert.equal(res.changed, false);
-  assert.match(res.reason, /already injected/);
+  assert.equal(res.changed, true);
+  const out = decodeProcessSessionPrompt(res.body);
+  assert.ok(out.endsWith('hai'));
+  assert.ok(!out.includes('\nold\n'));
+  assert.equal((out.match(/<ADAM>/g) || []).length, 1);
 });
 
 test('processSession: frequency uses provided turn counter', () => {
@@ -159,6 +165,94 @@ test('processSession: frequency uses provided turn counter', () => {
   const intervalSettings = { ...baseSettings, injectionFrequency: 'interval', injectionInterval: 3 };
   assert.equal(payload.mutateProcessSessionBody(makeProcessSessionBody('a'), intervalSettings, [], 1).changed, false);
   assert.equal(payload.mutateProcessSessionBody(makeProcessSessionBody('a'), intervalSettings, [], 3).changed, true);
+});
+
+function makeExecuteGraphqlBody(prompt) {
+  const req0 = {
+    sessionRequest: {
+      initialRequest: {
+        sessionStart: { bard: { requestTemplate: { query: { text: prompt, isZeroStatePrompt: false } } } }
+      }
+    }
+  };
+  const req1 = {
+    start: {
+      variablesJson: JSON.stringify({
+        input: { request: { query: { text: prompt, isZeroStatePrompt: false } } }
+      })
+    }
+  };
+  return (
+    `count=2&ofs=0&req0___data__=${encodeURIComponent(JSON.stringify(req0))}` +
+    `&req1___data__=${encodeURIComponent(JSON.stringify(req1))}&`
+  );
+}
+
+test('executeGraphqlStream: injects into both sessionRequest and GraphQL variables query', () => {
+  const res = payload.mutateExecuteGraphqlStreamBody(makeExecuteGraphqlBody('hai'), baseSettings, [], 0);
+  assert.equal(res.promptFound, true);
+  assert.equal(res.changed, true);
+  const fields = payload.decodeFormBody(res.body);
+  const req0 = JSON.parse(fields.find((f) => f.name === 'req0___data__').value);
+  const req1 = JSON.parse(fields.find((f) => f.name === 'req1___data__').value);
+  const q0 = req0.sessionRequest.initialRequest.sessionStart.bard.requestTemplate.query.text;
+  const q1 = JSON.parse(req1.start.variablesJson).input.request.query.text;
+  for (const prompt of [q0, q1]) {
+    assert.ok(prompt.startsWith('<ADAM>'));
+    assert.ok(prompt.endsWith('\n\nhai'));
+  }
+});
+
+test('processSession: first frequency injects once per conversation key', () => {
+  const settings = { ...baseSettings, injectionFrequency: 'first' };
+  const injected = new Set();
+  const first = payload.mutateProcessSessionBody(makeProcessSessionBody('a'), settings, [], 9, 'id:abc', injected);
+  assert.equal(first.changed, true);
+  injected.add('id:abc');
+  const sameConv = payload.mutateProcessSessionBody(makeProcessSessionBody('b'), settings, [], 10, 'id:abc', injected);
+  assert.equal(sameConv.changed, false);
+  assert.match(sameConv.reason, /already injected/);
+  const otherConv = payload.mutateProcessSessionBody(makeProcessSessionBody('c'), settings, [], 11, 'id:def', injected);
+  assert.equal(otherConv.changed, true);
+});
+
+test('Hidden_Core_systemprompt is editable, defaults when absent, and separates extra prompt', () => {
+  const defaults = payload.buildInjectionBlock({ ...baseSettings, systemPrompt: '' }, []);
+  assert.ok(defaults.includes(payload.DEFAULT_CORE_SYSTEM_PROMPT));
+  const custom = payload.buildInjectionBlock(
+    { ...baseSettings, coreSystemPrompt: 'CORE-CUSTOM', systemPrompt: 'EXTRA-CUSTOM' },
+    []
+  );
+  assert.ok(custom.includes('CORE-CUSTOM'));
+  assert.ok(custom.includes('EXTRA-CUSTOM'));
+  assert.ok(!custom.includes('enhanced AI assistant running inside ADAM_GEMINI'));
+  const same = payload.buildInjectionBlock(
+    { ...baseSettings, coreSystemPrompt: 'SAME', systemPrompt: 'SAME' },
+    []
+  );
+  assert.equal(same.split('SAME').length - 1, 1);
+});
+
+test('tool instructions can be overridden while default generation remains available', () => {
+  const generated = payload.buildToolDocs(baseSettings);
+  assert.ok(generated.includes('<ADAM:list_dir'));
+  const custom = payload.buildInjectionBlock(
+    { ...baseSettings, toolInstructions: 'CUSTOM TOOLS ONLY' },
+    []
+  );
+  assert.ok(custom.includes('CUSTOM TOOLS ONLY'));
+  assert.ok(!custom.includes('<ADAM:list_dir'));
+  const auto = payload.buildInjectionBlock({ ...baseSettings, toolInstructions: '' }, []);
+  assert.ok(auto.includes(payload.buildToolDocs(baseSettings)));
+});
+
+test('tool prompt frames tags as a real working tool protocol', () => {
+  const res = payload.mutateGeminiBody(makeBody(makeInner('hi')), baseSettings, []);
+  const prompt = decodeBody(res.body)[0][0];
+  assert.ok(prompt.includes('real, working tool protocol'));
+  assert.ok(prompt.includes('You DO have live workspace access'));
+  assert.ok(prompt.includes('Never say "I don\'t have a file-reading tool"'));
+  assert.ok(prompt.includes('If any earlier assistant message in this conversation claimed you have no tools'));
 });
 
 test('plan mode tool docs exclude write/run tools', () => {

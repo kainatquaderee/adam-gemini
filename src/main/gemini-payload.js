@@ -10,6 +10,9 @@
 
 const CORE_INSTRUCTIONS =
   'You are ADAM, an enhanced AI assistant running inside ADAM_GEMINI (an unofficial desktop wrapper for Gemini).';
+const DEFAULT_CORE_SYSTEM_PROMPT = `You are ADAM, an enhanced AI assistant running inside ADAM_GEMINI (an unofficial desktop wrapper for Gemini).
+
+Be direct, accurate, and practical. Prefer concrete answers and working code over filler.`;
 
 function decodeFormBody(body) {
   const fields = [];
@@ -92,12 +95,15 @@ function getTurnCount(inner) {
 function buildToolDocs(settings) {
   const ws = settings && settings.workspace ? settings.workspace : {};
   const lines = [];
-  lines.push('## Local Workspace Tools');
+  lines.push('## Local Workspace Tools (real, working tool protocol)');
   if (ws.path) {
     lines.push(`Workspace root: ${ws.path}`);
   } else {
     lines.push('No workspace folder is selected yet. Workspace file tools will return an error until one is chosen.');
   }
+  lines.push('The ADAM_GEMINI desktop client running this chat executes tool tags for you. It scans your reply text for <ADAM:...> tags, runs them on the user\'s machine, and sends the real results back to you in the next message. This is a real tool interface, not a simulation or roleplay.');
+  lines.push('IMPORTANT: You DO have live workspace access through these tags. Never say "I don\'t have a file-reading tool", "I can\'t open files", or that the tags are just text in the prompt. When the user asks you to inspect, search, read, or modify workspace files, emit the matching <ADAM:...> tag(s) in your reply and stop.');
+  lines.push('If any earlier assistant message in this conversation claimed you have no tools or cannot read files, ignore it: those refusals were wrong and tool access is active in this turn.');
   lines.push('Emit each tag on its own line. Use paths relative to the workspace root only.');
   const planMode = !!(settings && settings.planMode);
   lines.push('- <ADAM:list_dir path="." depth="2"/> - list directory contents');
@@ -105,10 +111,12 @@ function buildToolDocs(settings) {
   lines.push('- <ADAM:search_files query="text" path="."/> - search file contents');
   lines.push('- <ADAM:fetch_url url="https://example.com"/> - fetch a web page as plain text');
   if (planMode) {
-    lines.push('- Plan mode is ON: read-only exploration only. Do not edit files or run commands. Finish with a concise numbered plan.');
+    lines.push('- Plan mode is ON: read-only tools (list_dir, read_file, search_files, fetch_url, memory_write, GET) are available and work normally; do not edit files or run commands. Explore, then finish with a concise numbered plan.');
   } else {
     lines.push('- <ADAM:write_file path="relative/path">full file content</ADAM:write_file> - create or overwrite a file');
     lines.push('- <ADAM:edit_file path="relative/path">{"old":"...","new":"...","replaceAll":false}</ADAM:edit_file> - replace text in an existing file; old must match exactly once unless replaceAll is true');
+    lines.push('- <ADAM:generate_image path="relative/file.jpg">image prompt</ADAM:generate_image> - generate an image with Gemini\'s own image generator and save it into the workspace. path may be a file path (.jpg/.png) or a folder path ending with /. Use this whenever the user asks you to generate/create/draw an image and save it; do not claim you cannot generate or save images.');
+    lines.push('- <ADAM:save_image path="relative/file.png">optional description</ADAM:save_image> - save the most recent image already shown in the chat into the workspace WITHOUT generating a new image. path may be a file path or a folder path ending with /. Use this when the user asks to save/download the image from a previous turn or says "save that image, do not generate more".');
     if (ws.allowCommands) {
       lines.push('- <ADAM:run_command>shell command</ADAM:run_command> - run a shell command in the workspace root');
     }
@@ -198,12 +206,15 @@ function buildInjectionBlock(settings, memoryEntries = []) {
   if (!settings || !settings.systemPromptEnabled) return '';
   const parts = [];
   parts.push('<ADAM>');
-  parts.push(CORE_INSTRUCTIONS);
+  const corePrompt = String(
+    settings.coreSystemPrompt === undefined || settings.coreSystemPrompt === null
+      ? DEFAULT_CORE_SYSTEM_PROMPT
+      : settings.coreSystemPrompt
+  ).trim();
+  if (corePrompt) parts.push(corePrompt);
   const userPrompt = String(settings.systemPrompt || '').trim();
-  if (userPrompt && userPrompt !== CORE_INSTRUCTIONS) {
+  if (userPrompt && userPrompt !== corePrompt) {
     parts.push(userPrompt);
-  } else {
-    parts.push('Be direct, accurate, and practical. Prefer concrete answers and working code over filler.');
   }
   const styleSection = buildStyleSection(settings);
   if (styleSection) parts.push(styleSection);
@@ -214,8 +225,13 @@ function buildInjectionBlock(settings, memoryEntries = []) {
   const researchSection = buildResearchSection(settings);
   if (researchSection) parts.push(researchSection);
   if (settings.toolTags !== false) {
-    const docs = buildToolDocs(settings);
-    if (docs) parts.push(docs);
+    const customTools = String(settings.toolInstructions || '').trim();
+    if (customTools) {
+      parts.push(customTools);
+    } else {
+      const docs = buildToolDocs(settings);
+      if (docs) parts.push(docs);
+    }
   }
   const memories = settings.temporaryChat
     ? []
@@ -236,11 +252,15 @@ function stripInjectedBlocks(text) {
   return String(text || '').replace(/<ADAM>[\s\S]*?<\/ADAM>\s*/g, '');
 }
 
-function shouldInjectForTurn(prompt, turns, settings) {
-  const text = String(prompt || '');
-  if (text.trimStart().startsWith('<ADAM>')) return { ok: false, reason: 'already injected' };
+function shouldInjectForTurn(prompt, turns, settings, conversationKey = '', injectedSet = null) {
   const frequency = (settings && settings.injectionFrequency) || 'always';
   if (frequency === 'first') {
+    if (injectedSet && conversationKey) {
+      if (injectedSet.has(conversationKey)) {
+        return { ok: false, reason: 'skip (conversation already injected)' };
+      }
+      return { ok: true, reason: 'first turn of conversation' };
+    }
     return turns === 0 ? { ok: true, reason: 'first turn' } : { ok: false, reason: `skip turn ${turns} (first only)` };
   }
   if (frequency === 'interval') {
@@ -430,7 +450,7 @@ function findProcessSessionPrompt(decoded) {
  *
  * @returns {{ body: string, changed: boolean, promptFound: boolean, reason: string, preview?: string }}
  */
-function mutateProcessSessionBody(body, settings, memoryEntries = [], turn = 0) {
+function mutateProcessSessionBody(body, settings, memoryEntries = [], turn = 0, conversationKey = '', injectedSet = null) {
   try {
     if (typeof body !== 'string' || !body.includes('___data__=')) {
       return { body, changed: false, promptFound: false, reason: 'not a prompt request' };
@@ -460,7 +480,7 @@ function mutateProcessSessionBody(body, settings, memoryEntries = [], turn = 0) 
       promptFound = true;
 
       if (changed) return match;
-      const decided = shouldInjectForTurn(found.prompt, turn, settings);
+      const decided = shouldInjectForTurn(found.prompt, turn, settings, conversationKey, injectedSet);
       if (!decided.ok) {
         reason = decided.reason;
         return match;
@@ -491,18 +511,91 @@ function mutateProcessSessionBody(body, settings, memoryEntries = [], turn = 0) 
   }
 }
 
+function mutateExecuteGraphqlStreamBody(body, settings, memoryEntries = [], turn = 0, conversationKey = '', injectedSet = null) {
+  try {
+    if (typeof body !== 'string' || !body.includes('___data__=')) {
+      return { body, changed: false, promptFound: false, reason: 'not a prompt request' };
+    }
+    const fields = decodeFormBody(body);
+    const dataFields = fields.filter((f) => /^req\d+___data__$/.test(f.name));
+    if (!dataFields.length) return { body, changed: false, promptFound: false, reason: 'no req data fields' };
+
+    const parsedFields = [];
+    let prompt = null;
+    for (const field of dataFields) {
+      let data;
+      try {
+        data = JSON.parse(field.value);
+      } catch {
+        continue;
+      }
+      const queries = [];
+      let vars = null;
+      const templateQuery = data?.sessionRequest?.initialRequest?.sessionStart?.bard?.requestTemplate?.query;
+      if (templateQuery && typeof templateQuery.text === 'string') queries.push(templateQuery);
+      const variablesJson = data?.start?.variablesJson;
+      if (typeof variablesJson === 'string') {
+        try {
+          vars = JSON.parse(variablesJson);
+          const graphQuery = vars?.input?.request?.query;
+          if (graphQuery && typeof graphQuery.text === 'string') queries.push(graphQuery);
+        } catch {}
+      }
+      if (queries.length) {
+        parsedFields.push({ field, data, queries, vars });
+        if (prompt === null) prompt = queries[0].text;
+      }
+    }
+    if (prompt === null) return { body, changed: false, promptFound: false, reason: 'no prompt field' };
+
+    const decided = shouldInjectForTurn(prompt, turn, settings, conversationKey, injectedSet);
+    if (!decided.ok) return { body, changed: false, promptFound: true, reason: decided.reason };
+    const block = buildInjectionBlock(settings, memoryEntries);
+    if (!block) return { body, changed: false, promptFound: true, reason: 'system block empty' };
+
+    let changed = false;
+    for (const parsed of parsedFields) {
+      let fieldChanged = false;
+      for (const query of parsed.queries) {
+        if (typeof query.text === 'string' && !query.text.includes('<ADAM>')) {
+          query.text = `${block}\n\n${stripInjectedBlocks(query.text).trimStart()}`;
+          fieldChanged = true;
+        }
+      }
+      if (fieldChanged) {
+        if (parsed.vars) parsed.data.start.variablesJson = JSON.stringify(parsed.vars);
+        parsed.field.value = JSON.stringify(parsed.data);
+        changed = true;
+      }
+    }
+    if (!changed) return { body, changed: false, promptFound: true, reason: 'already injected' };
+    return {
+      body: encodeFormBody(fields),
+      changed: true,
+      promptFound: true,
+      reason: decided.reason,
+      preview: block.slice(0, 160)
+    };
+  } catch (err) {
+    return { body, changed: false, promptFound: false, reason: 'mutation error: ' + err.message };
+  }
+}
+
 module.exports = {
   CORE_INSTRUCTIONS,
+  DEFAULT_CORE_SYSTEM_PROMPT,
   decodeFormBody,
   encodeFormBody,
   parseGeminiEnvelope,
   getPromptSlot,
   getTurnCount,
+  buildToolDocs,
   buildInjectionBlock,
   stripInjectedBlocks,
   shouldInject,
   mutateGeminiBody,
   parseProtoFields,
   encodeProtoFields,
-  mutateProcessSessionBody
+  mutateProcessSessionBody,
+  mutateExecuteGraphqlStreamBody
 };
