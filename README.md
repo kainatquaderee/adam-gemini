@@ -122,7 +122,7 @@ It is not connected to Google or Gemini in any official way. Use it at your own 
   - opens a small dialog
   - accepts `http(s)` links or bare domains
   - opens the link inside ADAM_GEMINI
-- **Change account** button opens Google's account chooser / sign-out options and returns to Gemini.
+- **Change account** button opens Google's account chooser and returns to Gemini. It does not sign you out, so your current account sessions stay safe.
 - **Switch account & continue**:
   - creates a share link for the current chat
   - copies it

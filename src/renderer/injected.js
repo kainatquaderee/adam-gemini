@@ -3371,7 +3371,7 @@ Return a short numbered plan: goal, files to inspect/change, ordered steps, risk
         ],
         () => {
           const target =
-            'https://accounts.google.com/SignOutOptions?hl=en&continue=' +
+            'https://accounts.google.com/AccountChooser?hl=en&continue=' +
             encodeURIComponent('https://gemini.google.com/app');
           window.location.assign(target);
         }
@@ -3408,7 +3408,7 @@ Return a short numbered plan: goal, files to inspect/change, ordered steps, risk
             showAdamToast('Share link copied. Choose an account to continue…', 2500);
             await sleep(500);
             window.location.assign(
-              'https://accounts.google.com/SignOutOptions?hl=en&continue=' +
+              'https://accounts.google.com/AccountChooser?hl=en&continue=' +
                 encodeURIComponent('https://gemini.google.com/app')
             );
           } catch (err) {
